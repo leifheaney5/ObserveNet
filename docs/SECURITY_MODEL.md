@@ -144,7 +144,7 @@ no GraphiQL in production; batched loaders so query fan-out is bounded.
 | `OBSERVENET_BOOTSTRAP_AGENT_TOKEN` | `.env` | Bundled collector token. |
 | `POSTGRES_PASSWORD` | `.env` | Database password on the internal network. |
 | `CLOUDFLARE_TUNNEL_TOKEN` | `.env` (only with the `tunnel` profile) | Grants the ability to serve the tunnel's hostname. |
-| Webhook secret | `.env` (optional) | HMAC-SHA256 signature header on alert webhooks. |
+| Webhook secret | `.env` (optional) | HMAC-SHA256 signature header on alert webhooks. A Discord webhook URL is itself a secret: anyone holding it can post to the channel. |
 
 `.env` is git-ignored. The structured logger redacts fields whose name contains
 `password`, `token`, `secret`, `authorization` or `cookie`. Exports contain inventory

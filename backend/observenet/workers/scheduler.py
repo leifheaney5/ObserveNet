@@ -25,6 +25,7 @@ SCHEDULE: list[tuple[float, str]] = [
     (60.0, "run_rollups"),
     (900.0, "run_retention"),
     (300.0, "sync_graph"),
+    (15.0, "deliver_webhooks"),
 ]
 
 

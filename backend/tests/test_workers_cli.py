@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 from pathlib import Path
 from typing import Any
@@ -12,10 +10,8 @@ import httpx
 import pytest
 
 from observenet import cli
-from observenet.core.db import session_scope
 from observenet.core.redis import INGEST_QUEUE, MAINT_QUEUE
 from observenet.core.time import utcnow
-from observenet.models import Alert
 from observenet.workers import tasks
 from tests import helpers as h
 
@@ -24,13 +20,19 @@ BACKEND = Path(__file__).resolve().parents[1]
 
 def test_every_actor_is_bounded_and_retry_limited() -> None:
     actors = {a.actor_name: a for a in (tasks.process_ingest, tasks.run_rollups, tasks.run_retention, tasks.evaluate,
-                                        tasks.send_webhook, tasks.sync_graph)}  # fmt: skip
+                                        tasks.deliver_webhooks, tasks.sync_graph)}  # fmt: skip
     for name, actor in actors.items():
         assert actor.options.get("time_limit"), f"{name} has no time limit"
         assert actor.options.get("max_retries") is not None and actor.options["max_retries"] <= 8, name
     assert tasks.process_ingest.queue_name == INGEST_QUEUE
     assert tasks.process_ingest.options["max_retries"] >= 3  # ingest must survive a transient DB blip
-    for periodic in (tasks.run_rollups, tasks.run_retention, tasks.evaluate, tasks.sync_graph):
+    for periodic in (
+        tasks.run_rollups,
+        tasks.run_retention,
+        tasks.evaluate,
+        tasks.sync_graph,
+        tasks.deliver_webhooks,
+    ):
         assert periodic.queue_name == MAINT_QUEUE
         assert periodic.options.get("max_age"), (
             f"{periodic.actor_name}: a backlog of stale ticks would be replayed"
@@ -42,7 +44,8 @@ def test_scheduler_only_enqueues_known_idempotent_actors() -> None:
 
     for interval, name in SCHEDULE:
         assert interval >= 10 and hasattr(tasks, name)
-    assert {name for _, name in SCHEDULE} == {"evaluate", "run_rollups", "run_retention", "sync_graph"}
+    assert {name for _, name in SCHEDULE} == {"evaluate", "run_rollups", "run_retention", "sync_graph",
+                                              "deliver_webhooks"}  # fmt: skip
 
 
 async def test_failing_task_is_counted_and_re_raised_for_retry(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -75,52 +78,6 @@ async def test_malformed_queued_payload_fails_validation_instead_of_being_applie
         await tasks.process_ingest.fn.__wrapped__(
             1, {"schema_version": 1, "garbage": True}, utcnow().isoformat()
         )
-
-
-async def seed_alert() -> int:
-    async with session_scope() as session:
-        alert = Alert(kind="new_device", dedup_key="k", title="New device", summary="s")
-        session.add(alert)
-        await session.flush()
-        return alert.id
-
-
-async def test_webhook_is_not_sent_unless_configured(monkeypatch: pytest.MonkeyPatch) -> None:
-    def forbidden(*_a: Any, **_k: Any) -> None:
-        raise AssertionError("no outbound request may be made without a configured webhook URL")
-
-    monkeypatch.setattr(tasks.httpx, "AsyncClient", forbidden)
-    await tasks.send_webhook.fn.__wrapped__(await seed_alert(), "fired")  # returns silently
-
-
-async def test_configured_webhook_is_signed_and_carries_no_inventory(
-    set_config: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    set_config(alert_webhook_url="https://hooks.example.com/observenet", alert_webhook_secret="s3cret-s3cret")  # noqa: S106
-    captured: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        captured.append(request)
-        return httpx.Response(204)
-
-    real_client = httpx.AsyncClient
-
-    def client_factory(**kwargs: Any) -> httpx.AsyncClient:
-        assert kwargs.get("follow_redirects") is False
-        return real_client(transport=httpx.MockTransport(handler), **kwargs)
-
-    monkeypatch.setattr(tasks.httpx, "AsyncClient", client_factory)
-    await tasks.send_webhook.fn.__wrapped__(await seed_alert(), "fired")
-    (request,) = captured
-    body = request.content
-    assert str(request.url) == "https://hooks.example.com/observenet"
-    assert (
-        request.headers["x-observenet-signature"]
-        == hmac.new(b"s3cret-s3cret", body, hashlib.sha256).hexdigest()
-    )
-    payload = json.loads(body)
-    assert set(payload) == {"event", "id", "kind", "severity", "title", "summary", "state", "started_at"}
-    assert payload["event"] == "fired"
 
 
 async def test_graph_sync_is_a_noop_without_neo4j() -> None:

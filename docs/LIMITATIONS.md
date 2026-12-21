@@ -83,9 +83,11 @@ code exists but was never run where it matters.
 20. **Queue durability.** Queued batches live in Redis. If Redis loses its data before
     the worker drains it, those batches are gone unless still in an agent's 300-batch
     buffer (~5 minutes).
-21. **Notifications are in-app only**, plus an optional signed webhook. No email, push
-    or chat integration. Maintenance windows suppress new alerts; they do not queue
-    them.
+21. **Notifications are in-app**, plus one optional webhook: a Discord channel, or any
+    URL that takes ObserveNet's signed JSON. No email or push. Delivery runs every 15 s,
+    at most 5 per run (Discord's rate limit), and a send that keeps failing is given up
+    after 30 minutes and marked `failed`. Maintenance windows suppress new alerts; they
+    do not queue them.
 22. **Authentication is local accounts only.** No OIDC/SSO, no MFA, no account lockout
     beyond per-IP rate limiting. Sessions are not bound to IP/device. The design relies
     on the edge access policy for stronger identity.

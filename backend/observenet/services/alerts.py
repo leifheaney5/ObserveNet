@@ -29,6 +29,7 @@ from observenet.models import (
     Notification,
     ProbeTarget,
 )
+from observenet.services import notify
 from observenet.services.connectivity import compute_window_stats, load_points
 from observenet.services.events import add_event
 
@@ -204,6 +205,7 @@ async def fire_alert(
     session.add(alert)
     await session.flush()
     session.add(Notification(alert_id=alert.id, channel="in_app", event="fired", status="delivered"))
+    notify.queue(session, alert, "fired")
     add_event(session, "alert.fired", cond.title, severity=rule.severity, asset_id=cond.asset_id,
               source_id=cond.source_id, alert_id=alert.id, is_demo=cond.is_demo)  # fmt: skip
     ALERT_TRANSITIONS.labels(kind=rule.kind, to="firing").inc()
@@ -219,6 +221,7 @@ async def resolve_alert(session: AsyncSession, alert: Alert, *, now: datetime, r
     alert.resolved_at = now
     alert.resolved_reason = reason
     session.add(Notification(alert_id=alert.id, channel="in_app", event="resolved", status="delivered"))
+    notify.queue(session, alert, "resolved")
     add_event(session, "alert.resolved", f"Resolved: {alert.title}", asset_id=alert.asset_id,
               source_id=alert.source_id, alert_id=alert.id, data={"reason": reason}, is_demo=alert.is_demo)  # fmt: skip
     ALERT_TRANSITIONS.labels(kind=alert.kind, to="resolved").inc()
