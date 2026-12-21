@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
 import time
 from collections.abc import Awaitable, Callable
 from datetime import datetime
@@ -12,7 +9,6 @@ from functools import wraps
 from typing import Any, ParamSpec, TypeVar
 
 import dramatiq
-import httpx
 from sqlalchemy import select
 
 import observenet.workers.broker  # noqa: F401 - configures the global broker
@@ -22,12 +18,12 @@ from observenet.core.logging import get_logger
 from observenet.core.redis import INGEST_QUEUE, MAINT_QUEUE, WORKER_HEARTBEAT_KEY, get_redis
 from observenet.core.telemetry import INGEST_BATCHES, TASK_DURATION, TASK_RUNS, tracer
 from observenet.core.time import utcnow
-from observenet.models import Alert, Outage
+from observenet.models import Outage
 from observenet.schemas.ingest import IngestPayload
 from observenet.security import engine
 from observenet.services import alerts as alert_service
 from observenet.services import ingest as ingest_service
-from observenet.services import timeseries
+from observenet.services import notify, timeseries
 from observenet.services.connectivity import internet_status
 from observenet.services.settings import get_runtime_settings
 
@@ -123,27 +119,17 @@ async def evaluate() -> None:
             open_outage.evidence = {**open_outage.evidence, "recovery": status.reason}
 
 
-@dramatiq.actor(queue_name=MAINT_QUEUE, max_retries=3, min_backoff=5_000, time_limit=20_000)
+@dramatiq.actor(queue_name=MAINT_QUEUE, max_retries=0, time_limit=60_000, max_age=60_000)
 @instrumented("webhook")
-async def send_webhook(alert_id: int, event: str) -> None:
-    """Optional outbound notification. Only runs when the operator configured a URL."""
-    cfg = get_config()
-    if not cfg.alert_webhook_url:
-        return
-    async with session_scope() as session:
-        alert = await session.get(Alert, alert_id)
-        if alert is None:
-            return
-        body = json.dumps({"event": event, "id": alert.id, "kind": alert.kind, "severity": alert.severity,
-                           "title": alert.title, "summary": alert.summary, "state": alert.state,
-                           "started_at": alert.started_at.isoformat()}).encode()  # fmt: skip
-    headers = {"Content-Type": "application/json", "User-Agent": "ObserveNet"}
-    if cfg.alert_webhook_secret:
-        headers["X-ObserveNet-Signature"] = hmac.new(
-            cfg.alert_webhook_secret.encode(), body, hashlib.sha256
-        ).hexdigest()
-    async with httpx.AsyncClient(timeout=10, follow_redirects=False) as client:
-        (await client.post(cfg.alert_webhook_url, content=body, headers=headers)).raise_for_status()
+async def deliver_webhooks() -> None:
+    """Send pending alert notifications to the configured webhook (see services.notify).
+
+    Periodic rather than enqueued per alert: a notification is written in the same transaction
+    as its alert, so this never sends for a change that rolled back, and a failed send is simply
+    tried again next tick. No Dramatiq retries, for the same reason."""
+    counts = await notify.deliver_pending(now=utcnow())
+    if any(counts.values()):
+        log.info("webhooks_delivered", **counts)
 
 
 @dramatiq.actor(queue_name=MAINT_QUEUE, max_retries=1, time_limit=120_000, max_age=300_000)

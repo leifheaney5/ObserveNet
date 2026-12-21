@@ -81,7 +81,7 @@ class Notification(Base):
     alert_id: Mapped[int] = mapped_column(ForeignKey("alerts.id", ondelete="CASCADE"), index=True)
     channel: Mapped[str] = mapped_column(String(16))  # in_app | webhook
     event: Mapped[str] = mapped_column(String(16))  # fired | resolved
-    status: Mapped[str] = mapped_column(String(16))  # delivered | failed | suppressed
+    status: Mapped[str] = mapped_column(String(16))  # pending | delivered | failed | suppressed
     detail: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

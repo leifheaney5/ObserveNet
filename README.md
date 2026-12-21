@@ -31,7 +31,7 @@ verifies *configuration*, by re-reading it.
 | **Traffic** | Host NIC throughput from 1 s counter deltas, history with rollups, period-over-period comparison | Host NIC ≠ WAN ≠ per-device; each is labelled |
 | **Connectivity** | Gateway latency/jitter/loss over explicit windows, external TCP + DNS checks, multi-signal internet status, outage log | One failing endpoint is never called an outage |
 | **Security** | Deterministic read-only posture checks, evidence with provenance, manual remediation steps, **Verify** re-check with before/after diff | Observed configuration / potential exposure only |
-| **Alerts** | Threshold alerts with debounce, hysteresis, cooldown, dedup, ack/snooze, maintenance windows | In-app by default; optional signed webhook |
+| **Alerts** | Threshold alerts with debounce, hysteresis, cooldown, dedup, ack/snooze, maintenance windows | In-app by default; optional Discord channel or signed webhook |
 | **Insights** | Plain comparisons with the method and sample sizes shown; topology graph | Correlation is labelled as correlation |
 | **Settings** | Sources and capabilities, agent tokens, probe targets, retention, network scope, users, audit log | — |
 
